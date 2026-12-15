@@ -116,6 +116,22 @@ static void application_init(retro_app_t *app)
     rg_storage_scandir(app->paths.saves, scan_saves_cb, app, RG_SCANDIR_RECURSIVE);
     // rg_storage_scandir(app->paths.covers, scan_folder_cb3, app, RG_SCANDIR_RECURSIVE);
 
+    // ROM-less apps (registered with empty extensions, e.g. the sub-GHz tool)
+    // have no files on the SD card, so give them one synthetic "Launch" entry
+    // to make the app selectable. Re-added on every (re)init of the tab.
+    if (strcmp(app->extensions, "  ") == 0 && app->files_count == 0)
+    {
+        app->files[app->files_count++] = (retro_file_t){
+            .name = rg_unique_string("Launch"),
+            .folder = rg_unique_string(app->paths.roms),
+            .checksum = 0,
+            .missing_cover = 0,
+            .saves = 0,
+            .type = RETRO_TYPE_FILE,
+            .app = app,
+        };
+    }
+
     app->use_crc_covers = rg_storage_exists(strcat(app->paths.covers, "/0"));
     app->paths.covers[strlen(app->paths.covers) - 2] = 0;
 
@@ -135,7 +151,9 @@ static void application_start(retro_file_t *file, int load_state)
     RG_ASSERT_ARG(file);
     char *part = strdup(file->app->partition);
     char *name = strdup(file->app->short_name);
-    char *path = strdup(get_file_path(file));
+    // ROM-less apps (registered with empty extensions, e.g. the sub-GHz tool)
+    // are launched directly with no file argument.
+    char *path = (strcmp(file->app->extensions, "  ") == 0) ? NULL : strdup(get_file_path(file));
     int flags = (gui.startup_mode ? RG_BOOT_ONCE : 0);
     if (load_state != -1)
     {
@@ -706,6 +724,7 @@ void applications_init(void)
     // application("Neo Geo Pocket Color", "ngp", "ngp ngc zip", "ngpocket-go", 0);
     application("DOOM", "doom", "wad zip", "prboom-go", 0);
     application("MSX", "msx", "rom mx1 mx2 dsk", "fmsx", 0);
+    application("Sub-GHz (CC1101)", "scaryrf", "", "scaryrf", 0);
 
     // Special app to bootstrap native esp32 binaries from the SD card
     // application("Bootstrap", "apps", "bin elf", "bootstrap", 0);

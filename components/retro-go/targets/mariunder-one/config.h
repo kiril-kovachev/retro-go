@@ -88,3 +88,17 @@
 #define RG_GPIO_SND_I2S_WS          GPIO_NUM_41
 #define RG_GPIO_SND_I2S_DATA        GPIO_NUM_47
 #define RG_GPIO_SND_AMP_ENABLE      GPIO_NUM_48
+
+// Sub-GHz CC1101 module (header "Conn_02x04_C1101" on the mariunder-one board).
+// These pins are NOT used by the retro-go framework; they are consumed by the
+// optional "scaryrf" sub-GHz app (see scaryrf/components/cc1101/cc1101.h, which
+// holds the authoritative copy of these defines). Documented here for reference.
+// The CC1101 sits on its OWN SPI bus (SPI3_HOST), separate from the display/SD
+// bus (SPI2_HOST), so there is no bus contention.
+//   SPI3_SCK  -> GPIO38   SPI3_MISO -> GPIO39   SPI3_MOSI -> GPIO40
+//   C1101_CS  -> GPIO8    C1101_GDO0 -> GPIO43  C1101_GDO2 -> GPIO44
+// NOTE: GDO0/GDO2 land on GPIO43/44, the default UART0 console pins. The console
+// must be routed over USB-Serial/JTAG (or GDO2 left unused) to avoid a clash.
+
+// IR emitter (SFH4346) - free for a future IR-blaster app.
+// #define RG_GPIO_IR_TX            GPIO_NUM_18
