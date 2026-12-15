@@ -1,5 +1,5 @@
 set(COMPONENT_SRCDIRS ".")
 set(COMPONENT_ADD_INCLUDEDIRS ".")
-set(COMPONENT_REQUIRES "driver retro-go")
+set(COMPONENT_REQUIRES "driver esp_timer retro-go")
 register_component()
 rg_setup_compile_options()
