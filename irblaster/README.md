@@ -33,12 +33,19 @@ selects, **A** transmits, **Menu** exits.
 ## Supported `.ir` content
 
 - **raw** buttons — sent verbatim (frequency + duty + timings from the file).
-- **parsed** buttons — encoded here for: `NEC`, `NECext`, `Samsung32`, `SIRC`
-  (Sony). Other protocols (`RC5`, `RC6`, `Kaseikyo`, …) are listed but greyed
-  out until an encoder is added in `components/irtx/ir_rmt.c` (`ir_encode`).
+- **parsed** buttons — all of the Flipper parsed protocols are encoded here:
+  `NEC`, `NECext`, `NEC42`, `NEC42ext`, `Samsung32`, `SIRC` / `SIRC15` /
+  `SIRC20` (Sony), `Kaseikyo` (Panasonic family), `RC5`, `RC5X`, `RC6`, and
+  `RCA`. The bit layouts, carriers and timings follow the Flipper Zero firmware,
+  so Flipper-IRDB files replay identically. Any unrecognised protocol is listed
+  but greyed out.
 
-Limits (scaffold): up to 64 buttons per file and a 4096-entry shared raw-timing
-pool; over-long files are truncated.
+Carriers: 38 kHz for the NEC family, Samsung, Kaseikyo and RCA; 40 kHz for the
+Sony SIRC family; 36 kHz for RC5/RC5X/RC6. Encoders live in
+`components/irtx/ir_rmt.c` (`ir_encode`).
+
+Limits: up to 64 buttons per file and a 4096-entry shared raw-timing pool;
+over-long files are truncated.
 
 ## Build & flash
 
@@ -62,12 +69,13 @@ irblaster/
   components/irtx/
     CMakeLists.txt
     ir.h                      driver API + pin
-    ir_rmt.c                  RMT carrier TX + NEC/NECext/Samsung32/SIRC encoders
+    ir_rmt.c                  RMT carrier TX + all protocol encoders
 ```
 
 ## Notes / TODO
 
-- Not tested on hardware yet.
-- Add more protocol encoders (RC5/RC6/Kaseikyo) in `ir_encode()`.
-- `NECext` encoding is a reasonable approximation; verify against real remotes.
+- Encoders are derived from the Flipper firmware's protocol definitions but have
+  not yet been verified against real remotes on hardware.
+- RC5/RC6 send a fixed toggle bit (0) per press; devices that require the toggle
+  to flip between repeated presses may need it alternated.
 - IR replay/transmit is for your own devices and authorized use only.

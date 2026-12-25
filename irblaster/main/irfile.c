@@ -49,8 +49,7 @@ static void finalize(ir_file_t *f, ir_button_t *cur, bool *active)
     if (cur->proto == IR_RAW)
         cur->usable = (cur->raw_len > 0);
     else
-        cur->usable = (cur->proto == IR_NEC || cur->proto == IR_NECEXT ||
-                       cur->proto == IR_SAMSUNG32 || cur->proto == IR_SIRC);
+        cur->usable = (cur->proto != IR_PROTO_UNKNOWN); // ir_encode handles the rest
     f->buttons[f->count++] = *cur;
     *active = false;
 }

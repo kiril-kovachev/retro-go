@@ -20,11 +20,19 @@
 
 typedef enum {
     IR_RAW = 0,
-    IR_NEC,
-    IR_NECEXT,
-    IR_SAMSUNG32,
-    IR_SIRC,        // Sony SIRC (12-bit)
-    IR_RC5,         // not encoded yet (see ir_encode)
+    IR_NEC,         // NEC (8-bit address + command, with inverse bytes)
+    IR_NECEXT,      // NEC extended (16-bit address + 16-bit command)
+    IR_NEC42,       // NEC42 (13-bit address + 8-bit command, with inverses)
+    IR_NEC42EXT,    // NEC42 extended (26-bit address + 16-bit command)
+    IR_SAMSUNG32,   // Samsung 32-bit
+    IR_SIRC,        // Sony SIRC 12-bit
+    IR_SIRC15,      // Sony SIRC 15-bit
+    IR_SIRC20,      // Sony SIRC 20-bit
+    IR_KASEIKYO,    // Kaseikyo / Panasonic 48-bit
+    IR_RC5,         // Philips RC5
+    IR_RC5X,        // Philips RC5 extended (7-bit command)
+    IR_RC6,         // Philips RC6 mode 0
+    IR_RCA,         // RCA 24-bit
     IR_PROTO_UNKNOWN,
 } ir_proto_t;
 
@@ -42,7 +50,7 @@ void ir_tx_raw(const uint16_t *us, int count, uint32_t carrier_hz, int duty_perc
 /*
  * Encode a parsed protocol into a mark/space list in us[cap]. Returns the
  * number of entries written, and sets *carrier_hz and *repeats; returns -1 if
- * the protocol is not supported by the encoder (RAW/RC5/unknown).
+ * the protocol is not supported by the encoder (RAW/unknown).
  */
 int ir_encode(ir_proto_t p, uint32_t address, uint32_t command,
               uint16_t *us, int cap, uint32_t *carrier_hz, int *repeats);

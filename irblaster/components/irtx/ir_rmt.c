@@ -105,25 +105,132 @@ void ir_tx_raw(const uint16_t *us, int count, uint32_t carrier_hz, int duty_perc
 }
 
 // --- protocol encoders ------------------------------------------------------
-// Each appends a pulse-distance frame (LSB first) to buf and returns the count.
+// Each builds a mark/space list (us[], alternating mark first) for one frame.
+// Bit layouts/timings follow the Flipper Zero firmware so Flipper-IRDB .ir
+// files replay identically; all values are sent the way Flipper's common codec
+// does (data[0] / bit 0 first, i.e. LSB first) unless noted.
 
-static int enc_pulse_distance(uint16_t *buf, int cap, int n,
-                              uint16_t hdr_mark, uint16_t hdr_space,
-                              uint16_t bit_mark, uint16_t one_space, uint16_t zero_space,
-                              uint32_t data, int bits, bool stop_mark)
+// Pulse-distance: constant mark, the space encodes the bit (NEC family,
+// Samsung, Kaseikyo, RCA). `data` is sent over `bits` bits, LSB- or MSB-first,
+// with an optional trailing stop mark.
+static int enc_pdist(uint16_t *buf, int cap,
+                     uint16_t hdr_mark, uint16_t hdr_space,
+                     uint16_t bit_mark, uint16_t one_space, uint16_t zero_space,
+                     uint64_t data, int bits, bool msb_first, bool stop_mark)
 {
-    if (n + 2 + bits * 2 + 1 > cap)
+    if (2 + bits * 2 + (stop_mark ? 1 : 0) > cap)
         return -1;
+    int n = 0;
     buf[n++] = hdr_mark;
     buf[n++] = hdr_space;
     for (int i = 0; i < bits; i++)
     {
+        int b = msb_first ? (int)((data >> (bits - 1 - i)) & 1)
+                          : (int)((data >> i) & 1);
         buf[n++] = bit_mark;
-        buf[n++] = (data & (1u << i)) ? one_space : zero_space;
+        buf[n++] = b ? one_space : zero_space;
     }
     if (stop_mark)
         buf[n++] = bit_mark;
     return n;
+}
+
+// Pulse-width: constant space, the mark encodes the bit (Sony SIRC). LSB first.
+static int enc_pwidth(uint16_t *buf, int cap,
+                      uint16_t hdr_mark, uint16_t hdr_space,
+                      uint16_t one_mark, uint16_t zero_mark, uint16_t space,
+                      uint32_t data, int bits)
+{
+    if (2 + bits * 2 > cap)
+        return -1;
+    int n = 0;
+    buf[n++] = hdr_mark;
+    buf[n++] = hdr_space;
+    for (int i = 0; i < bits; i++)
+    {
+        buf[n++] = ((data >> i) & 1) ? one_mark : zero_mark;
+        buf[n++] = space;
+    }
+    return n;
+}
+
+// Coalesce a list of (level, duration) half-symbols into a mark-first
+// alternating list, merging adjacent equal levels and dropping a leading space
+// (idle before the first carrier burst). Used by the Manchester protocols.
+static int emit_manchester(uint16_t *buf, int cap,
+                           const uint8_t *lvl, const uint16_t *dur, int nseg)
+{
+    int n = 0;
+    uint8_t cur_lvl = 0;
+    uint32_t cur_dur = 0;
+    bool have = false;
+
+    for (int i = 0; i <= nseg; i++)
+    {
+        if (i < nseg && have && lvl[i] == cur_lvl)
+        {
+            cur_dur += dur[i];                 // merge same-level halves
+            continue;
+        }
+        if (have && !(n == 0 && cur_lvl == 0)) // skip a leading space
+        {
+            if (n >= cap) return -1;
+            buf[n++] = (uint16_t)(cur_dur > 60000 ? 60000 : cur_dur);
+        }
+        if (i < nseg)
+        {
+            cur_lvl = lvl[i];
+            cur_dur = dur[i];
+            have = true;
+        }
+    }
+    return n;
+}
+
+// RC5/RC5X: 14 Manchester bits, MSB first, half-bit 889 us. '1' = space,mark
+// (off then on); '0' = mark,space.
+static int enc_rc5(uint16_t *buf, int cap, uint32_t value14)
+{
+    uint8_t lvl[64];
+    uint16_t dur[64];
+    int s = 0;
+    const uint16_t U = 889;
+
+    for (int i = 13; i >= 0; i--)
+    {
+        if ((value14 >> i) & 1) { lvl[s] = 0; dur[s++] = U; lvl[s] = 1; dur[s++] = U; }
+        else                    { lvl[s] = 1; dur[s++] = U; lvl[s] = 0; dur[s++] = U; }
+    }
+    return emit_manchester(buf, cap, lvl, dur, s);
+}
+
+// RC6 mode 0: leader 2666/889, start bit, 3 mode bits (000), a double-width
+// toggle bit, then 8-bit address + 8-bit command (MSB first). Manchester unit
+// 444 us, '1' = mark,space (on then off); '0' = space,mark (opposite of RC5).
+static int enc_rc6(uint16_t *buf, int cap, uint32_t addr, uint32_t cmd, int toggle)
+{
+    uint8_t lvl[96];
+    uint16_t dur[96];
+    int s = 0;
+    const uint16_t U = 444;
+
+    lvl[s] = 1; dur[s++] = 2666;                       // leader mark
+    lvl[s] = 0; dur[s++] = 889;                        // leader space
+    lvl[s] = 1; dur[s++] = U; lvl[s] = 0; dur[s++] = U; // start bit '1'
+    for (int i = 0; i < 3; i++)                        // mode 000 ('0' = space,mark)
+    {
+        lvl[s] = 0; dur[s++] = U; lvl[s] = 1; dur[s++] = U;
+    }
+    if (toggle) { lvl[s] = 1; dur[s++] = 2 * U; lvl[s] = 0; dur[s++] = 2 * U; }
+    else        { lvl[s] = 0; dur[s++] = 2 * U; lvl[s] = 1; dur[s++] = 2 * U; }
+
+    uint32_t v = ((addr & 0xFF) << 8) | (cmd & 0xFF);
+    for (int i = 15; i >= 0; i--)
+    {
+        if ((v >> i) & 1) { lvl[s] = 1; dur[s++] = U; lvl[s] = 0; dur[s++] = U; }
+        else              { lvl[s] = 0; dur[s++] = U; lvl[s] = 1; dur[s++] = U; }
+    }
+    return emit_manchester(buf, cap, lvl, dur, s);
 }
 
 int ir_encode(ir_proto_t p, uint32_t address, uint32_t command,
@@ -133,51 +240,109 @@ int ir_encode(ir_proto_t p, uint32_t address, uint32_t command,
     uint32_t c = command & 0xFF;
     int n = -1;
 
+    *carrier_hz = 38000;        // common-codec carrier; overridden per protocol
+    *repeats = 1;
+
     switch (p)
     {
     case IR_NEC:
     {
-        uint32_t frame = a | ((~a & 0xFF) << 8) | (c << 16) | ((~c & 0xFF) << 24);
-        n = enc_pulse_distance(us, cap, 0, 9000, 4500, 560, 1690, 560, frame, 32, true);
-        *carrier_hz = 38000;
-        *repeats = 1;
+        uint64_t f = a | ((~a & 0xFF) << 8) | (c << 16) | ((uint64_t)(~c & 0xFF) << 24);
+        n = enc_pdist(us, cap, 9000, 4500, 560, 1690, 560, f, 32, false, true);
         break;
     }
     case IR_NECEXT:
     {
-        uint32_t frame = (address & 0xFFFF) | ((command & 0xFFFF) << 16);
-        n = enc_pulse_distance(us, cap, 0, 9000, 4500, 560, 1690, 560, frame, 32, true);
-        *carrier_hz = 38000;
-        *repeats = 1;
+        uint64_t f = (address & 0xFFFF) | ((uint64_t)(command & 0xFFFF) << 16);
+        n = enc_pdist(us, cap, 9000, 4500, 560, 1690, 560, f, 32, false, true);
+        break;
+    }
+    case IR_NEC42:
+    {
+        uint32_t a13 = address & 0x1FFF;
+        uint64_t f = (uint64_t)a13
+                   | ((uint64_t)((~a13) & 0x1FFF) << 13)
+                   | ((uint64_t)c << 26)
+                   | ((uint64_t)(~c & 0xFF) << 34);
+        n = enc_pdist(us, cap, 9000, 4500, 560, 1690, 560, f, 42, false, true);
+        break;
+    }
+    case IR_NEC42EXT:
+    {
+        uint64_t f = (uint64_t)(address & 0x3FFFFFF)
+                   | ((uint64_t)(command & 0xFFFF) << 26);
+        n = enc_pdist(us, cap, 9000, 4500, 560, 1690, 560, f, 42, false, true);
         break;
     }
     case IR_SAMSUNG32:
     {
-        uint32_t frame = a | (a << 8) | (c << 16) | ((~c & 0xFF) << 24);
-        n = enc_pulse_distance(us, cap, 0, 4500, 4500, 560, 1690, 560, frame, 32, true);
-        *carrier_hz = 38000;
-        *repeats = 1;
+        uint64_t f = a | (a << 8) | (c << 16) | ((uint64_t)(~c & 0xFF) << 24);
+        n = enc_pdist(us, cap, 4500, 4500, 560, 1690, 560, f, 32, false, true);
+        break;
+    }
+    case IR_KASEIKYO:
+    {
+        // Field extraction and parity match the Flipper Kaseikyo codec exactly.
+        uint8_t  id = (address >> 24) & 3;
+        uint16_t vendor = (address >> 8) & 0xFFFF;
+        uint8_t  g1 = (address >> 4) & 0xF;
+        uint8_t  g2 = address & 0xF;
+        uint8_t  d0 = vendor & 0xFF;
+        uint8_t  d1 = vendor >> 8;
+        uint8_t  vp = d0 ^ d1; vp = (vp & 0xF) ^ (vp >> 4);
+        uint8_t  d2 = (vp & 0xF) | (g1 << 4);
+        uint8_t  d3 = (g2 & 0xF) | ((command & 0xF) << 4);
+        uint8_t  d4 = ((id & 3) << 6) | ((command >> 4) & 0x3F);
+        uint8_t  d5 = d2 ^ d3 ^ d4;
+        uint64_t f = (uint64_t)d0 | ((uint64_t)d1 << 8) | ((uint64_t)d2 << 16)
+                   | ((uint64_t)d3 << 24) | ((uint64_t)d4 << 32) | ((uint64_t)d5 << 40);
+        n = enc_pdist(us, cap, 3456, 1728, 432, 1296, 432, f, 48, false, true);
         break;
     }
     case IR_SIRC:
+        n = enc_pwidth(us, cap, 2400, 600, 1200, 600, 600,
+                       (command & 0x7F) | ((address & 0x1F) << 7), 12);
+        *carrier_hz = 40000; *repeats = 3;          // Sony wants >= 3 frames
+        break;
+    case IR_SIRC15:
+        n = enc_pwidth(us, cap, 2400, 600, 1200, 600, 600,
+                       (command & 0x7F) | ((address & 0xFF) << 7), 15);
+        *carrier_hz = 40000; *repeats = 3;
+        break;
+    case IR_SIRC20:
+        n = enc_pwidth(us, cap, 2400, 600, 1200, 600, 600,
+                       (command & 0x7F) | ((address & 0x1FFF) << 7), 20);
+        *carrier_hz = 40000; *repeats = 3;
+        break;
+    case IR_RC5:
     {
-        // 7 command bits + 5 address bits, LSB first; bit = (1200|600) mark + 600 space
-        uint32_t v = (command & 0x7F) | ((address & 0x1F) << 7);
-        if (2 + 12 * 2 > cap) { n = -1; break; }
-        int k = 0;
-        us[k++] = 2400; us[k++] = 600;              // header
-        for (int i = 0; i < 12; i++)
-        {
-            us[k++] = (v & (1u << i)) ? 1200 : 600;
-            us[k++] = 600;
-        }
-        n = k;
-        *carrier_hz = 40000;
-        *repeats = 3;                                // Sony wants >= 3 frames
+        uint32_t v = (1u << 13) | (1u << 12) | ((address & 0x1F) << 6) | (command & 0x3F);
+        n = enc_rc5(us, cap, v);
+        *carrier_hz = 36000;
+        break;
+    }
+    case IR_RC5X:
+    {
+        uint32_t s2 = (~(command >> 6)) & 1;        // field bit = inverted cmd bit 6
+        uint32_t v = (1u << 13) | (s2 << 12) | ((address & 0x1F) << 6) | (command & 0x3F);
+        n = enc_rc5(us, cap, v);
+        *carrier_hz = 36000;
+        break;
+    }
+    case IR_RC6:
+        n = enc_rc6(us, cap, address, command, 0);
+        *carrier_hz = 36000;
+        break;
+    case IR_RCA:
+    {
+        uint32_t ad = address & 0xF, cm = command & 0xFF;
+        uint64_t f = ((uint64_t)ad << 20) | ((uint64_t)cm << 12)
+                   | (((uint64_t)(~ad) & 0xF) << 8) | ((uint64_t)(~cm) & 0xFF);
+        n = enc_pdist(us, cap, 4000, 4000, 500, 2000, 1000, f, 24, true, true);
         break;
     }
     default:
-        n = -1;                                      // RAW / RC5 / unknown
+        n = -1;                                      // RAW / unknown
         break;
     }
     return n;
@@ -186,11 +351,19 @@ int ir_encode(ir_proto_t p, uint32_t address, uint32_t command,
 ir_proto_t ir_proto_from_string(const char *s)
 {
     if (!s) return IR_PROTO_UNKNOWN;
-    if (strncmp(s, "NECext", 6) == 0) return IR_NECEXT;
-    if (strncmp(s, "NEC", 3) == 0)    return IR_NEC;       // NEC, NEC42 -> treat as NEC
-    if (strncmp(s, "Samsung", 7) == 0) return IR_SAMSUNG32;
-    if (strncmp(s, "SIRC", 4) == 0)   return IR_SIRC;      // SIRC, SIRC15, SIRC20
-    if (strncmp(s, "RC5", 3) == 0)    return IR_RC5;
+    if (strncmp(s, "NEC42ext", 8) == 0) return IR_NEC42EXT;
+    if (strncmp(s, "NEC42", 5) == 0)    return IR_NEC42;
+    if (strncmp(s, "NECext", 6) == 0)   return IR_NECEXT;
+    if (strncmp(s, "NEC", 3) == 0)      return IR_NEC;
+    if (strncmp(s, "Samsung", 7) == 0)  return IR_SAMSUNG32;
+    if (strncmp(s, "SIRC20", 6) == 0)   return IR_SIRC20;
+    if (strncmp(s, "SIRC15", 6) == 0)   return IR_SIRC15;
+    if (strncmp(s, "SIRC", 4) == 0)     return IR_SIRC;
+    if (strncmp(s, "Kaseikyo", 8) == 0) return IR_KASEIKYO;
+    if (strncmp(s, "RC5X", 4) == 0)     return IR_RC5X;
+    if (strncmp(s, "RC5", 3) == 0)      return IR_RC5;
+    if (strncmp(s, "RC6", 3) == 0)      return IR_RC6;
+    if (strncmp(s, "RCA", 3) == 0)      return IR_RCA;
     return IR_PROTO_UNKNOWN;
 }
 
@@ -201,9 +374,17 @@ const char *ir_proto_name(ir_proto_t p)
     case IR_RAW:        return "RAW";
     case IR_NEC:        return "NEC";
     case IR_NECEXT:     return "NECext";
+    case IR_NEC42:      return "NEC42";
+    case IR_NEC42EXT:   return "NEC42ext";
     case IR_SAMSUNG32:  return "Samsung32";
     case IR_SIRC:       return "SIRC";
+    case IR_SIRC15:     return "SIRC15";
+    case IR_SIRC20:     return "SIRC20";
+    case IR_KASEIKYO:   return "Kaseikyo";
     case IR_RC5:        return "RC5";
+    case IR_RC5X:       return "RC5X";
+    case IR_RC6:        return "RC6";
+    case IR_RCA:        return "RCA";
     default:            return "unknown";
     }
 }
