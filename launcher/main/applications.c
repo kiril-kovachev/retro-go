@@ -725,6 +725,7 @@ void applications_init(void)
     application("DOOM", "doom", "wad zip", "prboom-go", 0);
     application("MSX", "msx", "rom mx1 mx2 dsk", "fmsx", 0);
     application("Sub-GHz (CC1101)", "scaryrf", "", "scaryrf", 0);
+    application("IR Remote", "irblaster", "ir", "irblaster", 0);
 
     // Special app to bootstrap native esp32 binaries from the SD card
     // application("Bootstrap", "apps", "bin elf", "bootstrap", 0);
