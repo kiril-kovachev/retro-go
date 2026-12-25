@@ -433,7 +433,7 @@ void app_main(void)
         uint32_t buttons = rg_input_read_gamepad();
 
         if (pressed(buttons, RG_KEY_MENU))
-            rg_system_switch_app(RG_APP_LAUNCHER, 0, 0, 0); // return to launcher
+            rg_system_exit(); // return to launcher (switches to the launcher partition)
 
         if (pressed(buttons, RG_KEY_UP))
             s_selected = (s_selected - 1 + MENU_COUNT) % MENU_COUNT;
