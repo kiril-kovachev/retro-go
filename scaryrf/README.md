@@ -1,12 +1,11 @@
 # ScaryRF — sub-GHz (CC1101) app for retro-go / mariunder-one
 
-**Status: scaffold.** This is the skeleton of a sub-GHz radio app for the
-mariunder-one board, inspired by
+A sub-GHz radio app for the mariunder-one board, inspired by
 [ScaryRF-315-433mhz](https://github.com/FernandoHansen666/ScaryRF-315-433mhz)
 (Arduino/ESP32, GPLv3). It boots as a normal retro-go app, brings up the CC1101
-over SPI3, shows a menu, lets you choose the carrier frequency and watch the
-live RSSI. The actual RF features are **not implemented yet** — they are stubbed
-with TODOs.
+over SPI3, and implements OOK capture/replay, protocol decode, a band analyser,
+an RSSI spectrum, a De Bruijn brute force, and Flipper-compatible `.sub` files.
+Builds clean with ESP-IDF 4.4.1 for `RG_TARGET_MARIUNDER_ONE` (esp32s3).
 
 ## Hardware (from `mariunder-one.kicad_sch`)
 
@@ -30,35 +29,53 @@ These are the authoritative pin defines in
 > console is routed over USB-Serial/JTAG (or leave GDO2 unused — the CC1101
 > works with GDO0 alone) so serial logging and the RF interrupt don't clash.
 
-## What works vs. what's TODO
+## Features
 
-Implemented (scaffold):
-- CC1101 bring-up on SPI3, soft reset, chip detection (PARTNUM/VERSION).
-- Register read/write, command strobes, status-register reads.
-- Frequency programming (315 / 433.92 / 868.3 / 915 MHz) and RSSI readout.
-- Menu UI on the 320×240 TFT via `rg_gui`; D-pad navigation; **Menu** exits to
-  the launcher. WiFi is intentionally left off, so the ADC2 buttons stay usable.
+Controls: D-pad navigates the menu, **Left/Right** change the carrier frequency
+(315 / 433.92 / 868.3 / 915 MHz), **A** opens an item, **Menu** exits to the
+launcher. WiFi is intentionally left off, so the ADC2 buttons (A/B/Select/Start)
+stay usable.
 
-TODO (the real work — see `cc1101.h` and `main/main.c`):
-- Full async OOK/ASK modem register config.
-- RX: GPIO ISR on GDO0, edge timestamping, RCSwitch-style decode + raw capture.
-- TX: microsecond-accurate bit-bang replay (critical section, pinned core).
-- Band analyser, RSSI spectrum, De Bruijn brute force.
-- Flipper `.sub` load/save via `rg_storage`.
+- **CC1101 bring-up** on SPI3: soft reset, chip detection (PARTNUM/VERSION),
+  register/strobe access, frequency programming and RSSI readout.
+- **Receive / Replay** — async OOK/ASK capture via a GDO0 edge-timing ISR, with
+  a PWM protocol decode (PT2262/EV1527 family) shown on screen; **A** replays
+  the raw frame, **Select** saves it to the SD card.
+- **Band Analyser** — RSSI sweep over 18 common sub-GHz bands (300–925 MHz),
+  reporting the strongest and its level.
+- **Spectrum** — ±2 MHz RSSI sweep around the tuned frequency, drawn as
+  colour-coded bars; **Left/Right** re-tunes, **B** exits.
+- **Brute Force** — De Bruijn B(2,12) sweep of all 12-bit OOK codes keyed out at
+  350 µs/chip, behind a TX-warning confirm; **B** stops.
+- **Load .sub** — reads a Flipper-format RAW `.sub` from `/sd/scaryrf/` and
+  replays it; captures are saved in the same format.
+
+The driver lives in [`components/cc1101`](components/cc1101); the higher-level
+decode/analyser/spectrum/brute/`.sub` logic is in
+[`main/subghz.c`](main/subghz.c).
+
+### Not yet done / tuning needed
+
+- **Not tested on hardware yet** — the above builds and links, but the RF
+  behaviour has not been validated against a real radio.
+- The OOK register profile in `cc1101_load_ook_config()`, the De Bruijn
+  per-chip timing, and the spectrum dBm→bar scaling are sensible defaults that
+  will likely want SmartRF-Studio / on-air tuning for a given module/antenna.
+- `.sub` load/save uses a single fixed slot (`/sd/scaryrf/capture.sub`); there
+  is no file browser yet.
+- PWM decode covers the common short/long remotes; more protocols can be added
+  in `subghz_decode()`.
 
 ## Build & flash
 
 ```
-IDF_TARGET=esp32s3 python rg_tool.py --target mariunder-one build scaryrf
-IDF_TARGET=esp32s3 python rg_tool.py --target mariunder-one --port COMx flash scaryrf
+python rg_tool.py build scaryrf --target mariunder-one
+python rg_tool.py flash scaryrf --target mariunder-one --port COMx
 ```
 
 `scaryrf` is registered in `rg_tool.py` (`PROJECT_APPS`) and in the launcher
 (`launcher/main/applications.c`). It is a ROM-less app, so the launcher shows a
-single **Launch** entry under the "Sub-GHz (CC1101)" tab; open it and pick Play.
-
-> This scaffold has **not** been compiled with the ESP-IDF toolchain in this
-> environment — expect to fix up minor build issues on the first `idf.py build`.
+single **Launch** entry under the "Sub-GHz (CC1101)" tab; open it to start.
 
 ## Layout
 
@@ -68,10 +85,11 @@ scaryrf/
   main/
     CMakeLists.txt
     main.c                  app entry + menu UI
+    subghz.c / subghz.h     decode, analyser, spectrum, De Bruijn, .sub I/O
   components/cc1101/
     CMakeLists.txt
     cc1101.h                driver API + board pin map
-    cc1101.c                SPI3 bring-up, reg access, freq, RSSI
+    cc1101.c                SPI3 bring-up, reg access, freq, RSSI, OOK RX/TX
 ```
 
 ## Legal / licence

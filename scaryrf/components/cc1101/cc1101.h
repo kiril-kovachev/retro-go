@@ -5,12 +5,14 @@
  * "Conn_02x04_C1101" header and sits on its own SPI bus (SPI3_HOST), separate
  * from the display/SD bus (SPI2_HOST).
  *
- * This now implements an async OOK/ASK receive + replay path:
+ * Implements an async OOK/ASK receive + replay path:
  *   - cc1101_load_ook_config() programs the modem for transparent async OOK.
  *   - cc1101_ook_receive() captures the demodulated edge timings on GDO0.
  *   - cc1101_ook_transmit() bit-bangs those timings back out (carrier on/off).
- * Decoding (RCSwitch protocols), analyser/spectrum, brute force and .sub files
- * are still TODO.
+ *   - cc1101_ook_transmit_bits() keys a raw bit stream (for brute force).
+ * Higher-level features built on this driver (PWM decode, band analyser, RSSI
+ * spectrum, De Bruijn brute force, Flipper .sub load/save) live in
+ * main/subghz.c.
  *
  * Pin map is the authoritative copy for the app and matches the schematic
  * (also documented in components/retro-go/targets/mariunder-one/config.h).
@@ -149,9 +151,8 @@ void cc1101_ook_transmit(const int32_t *timings, int count, int repeats, int gap
 void cc1101_ook_transmit_bits(const uint8_t *bits, int nbits, int te_us);
 
 /*
- * TODO (next): RCSwitch-style protocol decode of captured timings, the band
- * analyser / RSSI spectrum, De Bruijn brute force, and Flipper .sub load/save
- * via rg_storage. The async OOK register set in cc1101_load_ook_config() is a
- * sensible default profile and will likely need SmartRF-Studio tuning for a
- * given module/antenna.
+ * Note: the async OOK register set in cc1101_load_ook_config() is a sensible
+ * default profile and will likely need SmartRF-Studio tuning for a given
+ * module/antenna. The decode/analyser/spectrum/brute/.sub logic built on top
+ * of this driver lives in main/subghz.c.
  */

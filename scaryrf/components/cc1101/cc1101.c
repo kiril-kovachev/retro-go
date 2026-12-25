@@ -1,5 +1,5 @@
 /*
- * CC1101 driver - async OOK receive + replay. See cc1101.h for scope/TODOs.
+ * CC1101 driver - async OOK receive + replay (bit-bang). See cc1101.h for the API.
  */
 #include "cc1101.h"
 
